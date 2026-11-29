@@ -1,5 +1,5 @@
-# Updated : 2025.12.22
-# Version : 1.1.4
+# Updated : 2026.11.29
+# Version : 1.1.5
 # GitHub  : https://github.com/Sleeper85/esphome-yambms
 
 # YamBMS ( Yet another multi-BMS Merging Solution )
@@ -16,6 +16,16 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <http://www.gnu.org/licenses/gpl.html>.
+
+globals:
+  - id: bms${bms_id}_low_cell_since
+    type: uint32_t
+    restore_value: no
+    initial_value: "0"
+  - id: bms${bms_id}_low_cell_active
+    type: bool
+    restore_value: no
+    initial_value: "false"
 
 sensor:
   # +--------------------------------------+
@@ -36,10 +46,29 @@ sensor:
     lambda: |-
       float soc = id(bms${bms_id}_state_of_charge).state;
       float min_cell_v = id(bms${bms_id}_min_cell_voltage).state;
-      float cell_low_v = id(bms${bms_id}_cell_uvp).state + 0.2;
+      float cell_uvp = id(bms${bms_id}_cell_uvp).state;
 
-      if (min_cell_v <= cell_low_v) return 0;        // return 0%
-      else return soc;                               // return BMS SoC
+      if (std::isnan(soc)) return NAN;
+
+      if (!std::isnan(min_cell_v) && !std::isnan(cell_uvp) && cell_uvp > 1.5f) {
+        float cell_low_v = cell_uvp + 0.10f;
+        uint32_t now = millis();
+        if (min_cell_v <= cell_low_v) {
+          if (id(bms${bms_id}_low_cell_since) == 0) {
+            id(bms${bms_id}_low_cell_since) = now;
+          } else if ((now - id(bms${bms_id}_low_cell_since)) >= 15000) {
+            id(bms${bms_id}_low_cell_active) = true;
+          }
+        } else if (min_cell_v > (cell_low_v + 0.10f)) {
+          id(bms${bms_id}_low_cell_since) = 0;
+          id(bms${bms_id}_low_cell_active) = false;
+        } else {
+          id(bms${bms_id}_low_cell_since) = 0;
+        }
+      }
+
+      if (id(bms${bms_id}_low_cell_active)) return 0; // return 0%
+      return soc;                                    // return BMS SoC
 
   # +--------------------------------------+
   # | Battery Capacity Remaining           |
@@ -59,8 +88,6 @@ sensor:
         - delta: 1
     lambda: |-
       float bcr = id(bms${bms_id}_capacity_remaining_ah).state;
-      float min_cell_v = id(bms${bms_id}_min_cell_voltage).state;
-      float cell_low_v = id(bms${bms_id}_cell_uvp).state + 0.2;
-
-      if (min_cell_v <= cell_low_v) return 0;        // return 0Ah
-      else return bcr;                               // return Battery Capacity Remaining
+      if (std::isnan(bcr)) return NAN;
+      if (id(bms${bms_id}_low_cell_active)) return 0; // return 0Ah
+      return bcr;                                    // return Battery Capacity Remaining

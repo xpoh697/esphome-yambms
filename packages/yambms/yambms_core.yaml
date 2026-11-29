@@ -1237,12 +1237,27 @@ interval:
             // not a real value, and the request keeps its last state (boot, BMS dropout).
             // Switch off: the request is cleared by its on_turn_off and only republished here.
             bool force_charge = id(yambms${yambms_id}_requested_force_charge).state;
+            static uint32_t force_charge_low_since = 0;
             if (id(yambms${yambms_id}_switch_request_force_charge).state)
             {
               const float soc = id(yambms${yambms_id}_battery_soc).state;
-              if (soc <= id(yambms${yambms_id}_request_force_charge_start_soc).state) force_charge = true;
-              else if (soc >= id(yambms${yambms_id}_request_force_charge_stop_soc).state) force_charge = false;
+              if (!std::isnan(soc) && soc <= id(yambms${yambms_id}_request_force_charge_start_soc).state)
+              {
+                uint32_t now = millis();
+                if (force_charge_low_since == 0) force_charge_low_since = now;
+                else if ((now - force_charge_low_since) >= 10000) force_charge = true;
+              }
+              else
+              {
+                force_charge_low_since = 0;
+                if (!std::isnan(soc) && soc >= id(yambms${yambms_id}_request_force_charge_stop_soc).state)
+                  force_charge = false;
+              }
               // Between Start and Stop SoC (or NaN SoC): keep the current state (hysteresis)
+            }
+            else
+            {
+              force_charge_low_since = 0;
             }
             id(yambms${yambms_id}_requested_force_charge).publish_state(force_charge);
 
