@@ -193,6 +193,10 @@ sensor:
     device_class: battery
     state_class: measurement
     accuracy_decimals: 0
+    filters:
+      - lambda: |-
+          if (std::isnan(x) || x < 0.0f || x > 100.0f) return {};
+          return x;
 
   # +---------------------------------------------------+
   # | BMS Limits (Holding Registers 0x131C - 0x131F)    |
