@@ -356,10 +356,52 @@ sensor:
     state_class: measurement
     update_interval: ${bms_update_interval}
     lambda: |-
-      if (id(bms${bms_id}_bms_max_charge_current_raw).has_state() && 
-          id(bms${bms_id}_bms_max_charge_current_raw).state > 0.0f && 
+      if (id(bms${bms_id}_bms_max_charge_current_raw).has_state() &&
+          id(bms${bms_id}_bms_max_charge_current_raw).state > 0.0f &&
           id(bms${bms_id}_bms_max_charge_current_raw).state <= 250.0f) {
-        return id(bms${bms_id}_bms_max_charge_current_raw).state;
+        float raw_limit = id(bms${bms_id}_bms_max_charge_current_raw).state;
+        bool chg_ok = id(bms${bms_id}_charging_allowed).has_state() &&
+                      id(bms${bms_id}_charging_allowed).state;
+        bool cell_ok = id(bms${bms_id}_max_cell_voltage).has_state() &&
+                       !std::isnan(id(bms${bms_id}_max_cell_voltage).state);
+        float max_cell = cell_ok ? id(bms${bms_id}_max_cell_voltage).state : 5.0f;
+
+        // Require at least one valid temperature sensor and all valid sensors >= 10°C
+        bool temp_has_any = false;
+        bool temp_ok = true;
+        float temps[4] = {
+          id(bms${bms_id}_temperature_sensor_1).state,
+          id(bms${bms_id}_temperature_sensor_2).state,
+          id(bms${bms_id}_temperature_sensor_3).state,
+          id(bms${bms_id}_temperature_sensor_4).state,
+        };
+        bool temp_valid[4] = {
+          id(bms${bms_id}_temperature_sensor_1).has_state(),
+          id(bms${bms_id}_temperature_sensor_2).has_state(),
+          id(bms${bms_id}_temperature_sensor_3).has_state(),
+          id(bms${bms_id}_temperature_sensor_4).has_state(),
+        };
+        for (int i = 0; i < 4; i++) {
+          if (temp_valid[i] && !std::isnan(temps[i])) {
+            temp_has_any = true;
+            if (temps[i] < 10.0f) temp_ok = false;
+          }
+        }
+
+        // Smooth top-off floor: 30A at <= 3.40V/cell, linearly tapering to raw_limit at >= 3.45V/cell.
+        // Prevents Felicity BMS 0x131E from choking charge to ~10A at 53.85V (3.37V/cell) while preserving
+        // all BMS/temperature/cell-voltage protections.
+        if (chg_ok && cell_ok && temp_has_any && temp_ok && max_cell < 3.45f && raw_limit < 30.0f) {
+          float ratio = 1.0f;
+          if (max_cell > 3.40f) {
+            ratio = (3.45f - max_cell) / 0.05f;
+          }
+          float floor_a = raw_limit + (30.0f - raw_limit) * ratio;
+          if (floor_a > raw_limit) {
+            return floor_a;
+          }
+        }
+        return raw_limit;
       }
       return ${bms_max_charge_current};
 
